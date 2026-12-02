@@ -6,8 +6,8 @@
 the AgentCert platform.**
 
 This repository is the **AgentHub** source consumed by AgentCert ChaosCenter: when an
-operator runs a scenario, the in-cluster subscriber pulls a chart from here and installs
-the agent (plus its identity-injection sidecar) into the target namespace.
+operator runs a scenario, the installer image deploys the selected chart. Charts such as
+`flash-agent` include an identity-injection sidecar.
 
 ![Helm](https://img.shields.io/badge/Helm-v3.14-0F1689?style=flat-square&logo=helm)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29-326CE5?style=flat-square&logo=kubernetes)
@@ -44,17 +44,21 @@ agent-charts/
 │   │   ├── Chart.yaml                    # v0.1.0 (appVersion 1.0.0)
 │   │   ├── values.yaml                   # config, sidecar block, MCP_URLS, image refs
 │   │   └── templates/                    # Deployment, ConfigMap, Secret, SA, ClusterRole, RB
-│   └── k8s-agent/                        # Helm chart: generic K8s fault-detection agent
+│   ├── k8s-agent/                        # Generic K8s fault-detection template
 │       ├── Chart.yaml                    # v0.1.0 (appVersion 1.0.0)
 │       ├── values.yaml
 │       ├── k8s-agent-values.yaml         # alternate values for scheduled mode
 │       └── templates/                    # Deployment + CronJob + ConfigMap + RBAC
+│   ├── ciso-agent/                       # CISO compliance agent
+│   ├── sre-agent/                        # ITBench snapshot SRE agent
+│   ├── sre-agent-comprehensive/          # Live Kubernetes SRE agent
+│   └── sre-agent-crewai/                 # CrewAI SRE agent
 │
 ├── install-agent/                        # Go CLI + Docker image used by ChaosCenter
-│   ├── main.go                           # helm-upgrade + RegisterAgent → re-helm with agentId
+│   ├── main.go                           # Helm install; optional RegisterAgent when -server-addr is set
 │   ├── Dockerfile                        # alpine + helm 3.14 + kubectl 1.29, charts baked in
-│   ├── Makefile                          # build / push / tag / kind-load / install
-│   ├── build-install-agent.sh            # CI: timestamp tag, minikube load, env sync
+│   ├── Makefile                          # build / push / tag / install / test
+│   ├── build-install-agent.sh            # Monorepo build wrapper (--push / --kind-load)
 │   └── README.md                         # CLI reference
 │
 ├── litellm/                              # Kubernetes manifests for the LLM gateway
@@ -71,17 +75,29 @@ agent-charts/
 
 ## Charts
 
+All six charts are under [`charts/`](charts/). Their `Chart.yaml` files currently use
+chart version `0.1.0` and app version `1.0.0`.
+
+| Chart | Purpose |
+|---|---|
+| [`flash-agent`](charts/flash-agent) | MCP-based ITOps analysis |
+| [`k8s-agent`](charts/k8s-agent) | Generic Kubernetes detection and remediation template |
+| [`ciso-agent`](charts/ciso-agent) | Compliance automation |
+| [`sre-agent`](charts/sre-agent) | ITBench snapshot incident diagnosis |
+| [`sre-agent-comprehensive`](charts/sre-agent-comprehensive) | Live Kubernetes fault remediation via MCP |
+| [`sre-agent-crewai`](charts/sre-agent-crewai) | CrewAI incident diagnosis via MCP |
+
 ### `flash-agent`
 
 LLM-powered ITOps agent that scans a Kubernetes namespace through MCP tools and produces
 structured health analyses with hindsight reflection. See
-[`flash-agent`](../flash-agent) for the agent source.
+[`flash-agent`](../agents/flash-agent) for the agent source.
 
 | Aspect | Value |
 |---|---|
 | Chart | `charts/flash-agent` (v0.1.0, appVersion 1.0.0) |
-| Agent image | `docker.io/agentcert/agentcert-flash-agent:latest` (Always pull) |
-| Sidecar image | `docker.io/agentcert/agent-sidecar:latest` |
+| Agent image | `docker.io/agentcert/agentcert-flash-agent:latest` (`IfNotPresent` by default) |
+| Sidecar image | `docker.io/agentcert/agent-sidecar:latest` (`IfNotPresent` by default) |
 | Mode | Single-replica `Deployment` |
 | RBAC | `ServiceAccount` + `ClusterRole` (read pods/logs/events/deployments/RS/STS) |
 
@@ -92,33 +108,33 @@ agent:
   config:
     OPENAI_BASE_URL: http://litellm.ace.svc.cluster.local:14000/v1
     MODEL_ALIAS:      gpt-4o
-    MCP_URLS:         "http://kubernetes-mcp-server.sock-shop.svc.cluster.local:8081/sse,\
-                       http://prometheus-mcp-server.sock-shop.svc.cluster.local:8082/sse"
+    MCP_URLS:         "http://kubernetes-mcp-server.sock-shop.svc.cluster.local:8081/mcp,http://prometheus-mcp-server.sock-shop.svc.cluster.local:8083/mcp"
     MCP_TIMEOUT:      "30"
-    SCAN_INTERVAL:    "0"          # 0 = run once, >0 = continuous loop
+    SCAN_INTERVAL:    "60"         # continuous scans until the workflow ends
     AGENT_SCOPE_NAMESPACE: sock-shop
 
-  secrets:
+  secret:
     OPENAI_API_KEY: "sk-agentcert-2026"
 
 sidecar:
   enabled: true
   port:     4001
-  upstreamUrl: http://litellm.ace.svc.cluster.local:14000
+  upstream: http://litellm.ace.svc.cluster.local:14000
   injectionMode: openai-metadata    # or http-header / none
 ```
 
 ### `k8s-agent`
 
-Generic Kubernetes fault-detection + auto-remediation agent template. Supports both a
-continuous `Deployment` (active mode) and a `CronJob` (scheduled mode, default
-`*/5 * * * *`). The shipped values use `nginx:latest` as a placeholder image — you supply
-your own.
+Generic Kubernetes fault-detection + auto-remediation agent template. It currently
+renders **both** a continuous `Deployment` and a `CronJob` (default schedule
+`*/5 * * * *`); `agent.mode` is passed to the container but does not select which
+workload Helm renders. The shipped values use `nginx:latest` as a placeholder image —
+you must supply an agent image. See the [chart README](charts/k8s-agent/README.md).
 
 | Aspect | Value |
 |---|---|
 | Chart | `charts/k8s-agent` (v0.1.0, appVersion 1.0.0) |
-| Modes | `Deployment` (active) + `CronJob` (scheduled) |
+| Workloads | `Deployment` and `CronJob` are both rendered |
 | RBAC | `ClusterRole` with read + `delete`/`patch` verbs (for remediation) |
 | Connects to | `http://chaoscenter.litmus.svc.cluster.local` (Litmus Chaos Center) |
 | Default LLM | `gemini-3-flash` via LiteLLM |
@@ -136,12 +152,12 @@ This is the workflow ChaosCenter triggers when a scenario asks for an agent inst
 ```
 ChaosCenter ── runs Argo step ──▶ install-agent container
                                   ├── helm upgrade --install <chart>
-                                  ├── GraphQL RegisterAgent(...) ──▶ returns agentId (UUID)
-                                  └── helm upgrade --install --set agent.config.AGENT_ID=<uuid>
+                                  ├── if -server-addr is set: GraphQL RegisterAgent(...)
+                                  └── helm upgrade --reuse-values --set agentId=<uuid>
 ```
 
-The two-pass install lets agents receive the registry UUID **at runtime** — so emitted
-Langfuse traces correlate back to the registry without an out-of-band lookup.
+The optional second pass lets agents receive the registry UUID **at runtime** — so
+emitted Langfuse traces correlate back to the registry without an out-of-band lookup.
 
 ### Building the installer image
 
@@ -152,7 +168,6 @@ make build                       # docker build → agentcert/agentcert-install-
 make push                        # push to registry
 make build-push                  # build + push
 make tag NEW_TAG=v1.0.0          # retag for release
-make kind-load                   # docker save → kind load
 make install FOLDER=flash-agent NAMESPACE=test-ns   # run the container against a kubeconfig
 ```
 
@@ -160,9 +175,8 @@ The Dockerfile is multi-stage — `golang:1.21-alpine3.19` builder, `alpine:3.19
 with `helm v3.14.0` + `kubectl v1.29.0` + a non-root user (UID 1000). Charts are copied
 at build time into `/charts/` so the binary can `helm install` without a network fetch.
 
-`build-install-agent.sh` adds CI niceties: timestamped tags, prune-then-rebuild, dual
-`latest` / `dev` tagging, `minikube image load`, and syncing the
-`INSTALL_AGENT_IMAGE` env var to a running `litmusportal-server` deployment.
+`build-install-agent.sh` delegates to the monorepo's `scripts/build-and-push.sh`:
+local build by default, `--push` to publish, and `--kind-load` to load a KinD cluster.
 
 See [`install-agent/README.md`](install-agent/README.md) for every CLI flag.
 
@@ -170,10 +184,10 @@ See [`install-agent/README.md`](install-agent/README.md) for every CLI flag.
 
 ## LiteLLM manifests
 
-The Kubernetes deployment of the LiteLLM gateway used by the agents. These manifests are
-a **downstream** of [`agentcert-stack/litellm-setup`](../agentcert-stack/litellm-setup) —
-the stack repo is the source of truth, and `build-litellm.sh` in that repo substitutes
-templated values into [`litellm/configmap.yaml`](litellm/configmap.yaml) before apply.
+These are the Kubernetes manifests used by
+[`agentcert-stack/litellm-setup/build-litellm.sh`](../agentcert-stack/litellm-setup/build-litellm.sh)
+when deploying the standalone LiteLLM gateway. The script substitutes the Azure
+deployment name in [`litellm/configmap.yaml`](litellm/configmap.yaml) before applying it.
 
 ```
 litellm/
@@ -199,7 +213,11 @@ kubectl apply -f litellm/configmap.yaml
 kubectl apply -f litellm/deployment.yaml
 ```
 
-In-cluster endpoint: `http://litellm.ace.svc.cluster.local:14000`.
+The standalone gateway's in-cluster endpoint is
+`http://litellm-proxy.litellm.svc.cluster.local:4000`. The `flash-agent` chart's
+default `sidecar.upstream` points to the separate ACE platform service at
+`http://litellm.ace.svc.cluster.local:14000`; override it when using these
+standalone manifests.
 
 ---
 
@@ -213,7 +231,7 @@ helm upgrade --install flash-agent charts/flash-agent \
   --namespace flash-agent --create-namespace \
   -f charts/flash-agent/values.yaml \
   --set agent.config.AGENT_SCOPE_NAMESPACE=sock-shop \
-  --set agent.secrets.OPENAI_API_KEY=$OPENAI_API_KEY
+  --set agent.secret.OPENAI_API_KEY="$OPENAI_API_KEY"
 ```
 
 ```bash
@@ -310,10 +328,10 @@ environment references, so an unused ConfigMap value cannot pass the check.
 
 | Component | Role |
 |---|---|
-| [`agentcert-stack`](../agentcert-stack) | Source of truth for the LiteLLM config templated into `litellm/configmap.yaml` |
+| [`agentcert-stack`](../agentcert-stack) | Provides the bootstrap script that applies the standalone `litellm/` manifests |
 | [`AgentCert`](../AgentCert) | Calls the `install-agent` container, registers the agent in the Mongo registry, drives Argo workflows |
 | [`agent-sidecar`](../agent-sidecar) | Injected as a sidecar in `flash-agent` Deployments; transparently rewrites LLM requests with experiment/agent metadata |
-| [`flash-agent`](../flash-agent) | Source for the `agentcert/agentcert-flash-agent` image bundled by `charts/flash-agent` |
+| [`flash-agent`](../agents/flash-agent) | Source for the `agentcert/agentcert-flash-agent` image referenced by `charts/flash-agent` |
 | [`app-charts`](../app-charts) | Deploys the MCP servers (`kubernetes-mcp-server`, `prometheus-mcp-server`) in the target namespace that `MCP_URLS` points at |
 | [`certifier`](../certifier) | Consumes the Langfuse traces emitted via `custom_callbacks.py` and produces the certification report |
 
