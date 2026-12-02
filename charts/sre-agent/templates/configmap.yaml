@@ -14,6 +14,7 @@ data:
   AGENT_ID: {{ .Values.agent.id | default "" | quote }}
   AGENT_ROLE: {{ .Values.agent.role | default "observer" | quote }}
   AGENT_VERSION: {{ .Values.agent.version | quote }}
+  DOMAIN_TAG: {{ .Values.agent.domainTag | default "" | quote }}
   
   # Experiment Correlation (links Langfuse traces to ChaosCenter experiments)
   # NOTIFY_ID = ChaosCenter's experiment_run_id (used as Langfuse trace_id)

@@ -12,6 +12,9 @@ agent:
   # Agent metadata for sidecar tracing (set by experiment workflow)
   id: ""          # Unique agent instance ID (set by helmUpgradeWithAgentID)
   role: "observer"  # Agent role: observer, remediation, etc.
+  # Which quantitative metrics the certifier scores this agent on. The tag must exist
+  # in certifier/configs/domain_metrics.yml. Carried to the trace by the sidecar.
+  domainTag: "sre"
   notifyId: ""    # Experiment name (becomes trace_id in Langfuse for correlation)
   workflowUid: "" # K8s workflow UID (for unique identification)
 
