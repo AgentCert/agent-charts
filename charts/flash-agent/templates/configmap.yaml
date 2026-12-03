@@ -1,4 +1,4 @@
-{{- $reserved := list "OPENAI_BASE_URL" "AGENT_NAME" "AGENT_ID" "AGENT_ROLE" "AGENT_VERSION" "NOTIFY_ID" "SESSION_ID" "WORKFLOW_NAME" "WORKFLOW_UID" "CURRENT_FAULT_NAME" -}}
+{{- $reserved := list "OPENAI_BASE_URL" "AGENT_NAME" "AGENT_ID" "AGENT_ROLE" "AGENT_VERSION" "DOMAIN_TAG" "NOTIFY_ID" "SESSION_ID" "WORKFLOW_NAME" "WORKFLOW_UID" "CURRENT_FAULT_NAME" -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -15,6 +15,7 @@ data:
   AGENT_ID: {{ .Values.agent.config.AGENT_ID | default .Values.agentId | default .Values.agent.id | default "" | quote }}
   AGENT_ROLE: {{ .Values.agent.role | default "observer" | quote }}
   AGENT_VERSION: {{ .Values.agent.version | quote }}
+  DOMAIN_TAG: {{ .Values.agent.domainTag | default "" | quote }}
   
   # Experiment Correlation (links Langfuse traces to ChaosCenter experiments)
   # NOTIFY_ID = ChaosCenter's experiment_run_id (used as Langfuse trace_id)
