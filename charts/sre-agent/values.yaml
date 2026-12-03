@@ -11,6 +11,9 @@ agent:
   vendor: "AgentCert"
   id: ""
   role: "observer"
+  # Which quantitative metrics the certifier scores this agent on. The tag must exist
+  # in certifier/configs/domain_metrics.yml. Carried to the trace by the sidecar.
+  domainTag: "sre"
   notifyId: ""
   workflowUid: ""
 
