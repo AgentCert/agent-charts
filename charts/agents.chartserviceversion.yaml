@@ -49,6 +49,28 @@ spec:
           source: "{{workflow.uid}}"
         - helmPath: "agent.config.WORKFLOW_NAME"
           source: "{{workflow.labels.subject}}"
+    - name: holmesgpt
+      compatibleApplications:
+        - sock-shop
+        - bookinfo
+        - otel-demo
+      displayName: HolmesGPT
+      description: "HolmesGPT (CNCF Sandbox): investigates Kubernetes faults with kubectl and Prometheus, reports the root cause and (Remediate=true, default) fixes it with allow-listed kubectl commands."
+      version: "0.47.0"
+      capabilities:
+        - fault-detection
+        - root-cause-analysis
+        - auto-remediation
+        - live-k8s
+      installTemplateName: "install-agent"
+      installImage: "agentcert/agentcert-install-agent:latest"
+      contextInjection:
+        - helmPath: "agent.config.EXPERIMENT_ID"
+          source: "{{workflow.labels.workflow_id}}"
+        - helmPath: "agent.config.EXPERIMENT_RUN_ID"
+          source: "{{workflow.uid}}"
+        - helmPath: "agent.config.WORKFLOW_NAME"
+          source: "{{workflow.labels.subject}}"
     - name: sre-agent-comprehensive
       displayName: SRE Agent (Comprehensive)
       description: "SRE Comprehensive Fault Remediation Agent — live Kubernetes mode via MCP tools for observe-and-remediate workflows."

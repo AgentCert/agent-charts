@@ -46,6 +46,7 @@ agent:
     # Sampling temperature and tool-loop step budget (the agent's own defaults).
     SRE_AGENT_TEMPERATURE: "0.2"
     SRE_AGENT_MAX_STEPS: "40"
+    SRE_AGENT_PREFLIGHT_REMEDIATE: "false"
 
     AGENT_GOAL: "Diagnose and remediate all active faults in the Kubernetes cluster. Identify every affected resource, determine root causes, apply remediations, and verify that all services return to a healthy state."
 

@@ -1,0 +1,201 @@
+# HolmesGPT as an ACE agent. Image: agents/holmesgpt (upstream HolmesGPT +
+# kubectl + run.sh, which loops `holmes ask` every SCAN_INTERVAL seconds).
+#
+# Like flash-agent, HolmesGPT reaches the cluster through the Kubernetes and
+# Prometheus MCP servers the app chart deploys (MCP_URLS; ACE sets it on every
+# run). HOLMES_TOOL_MODE=kubectl switches to HolmesGPT's own kubectl toolsets
+# with this chart's ServiceAccount instead (standalone use).
+#   - HOLMES_REMEDIATE (default "true") lets it fix what it finds: in MCP mode
+#     with the MCP tools resources_scale, resources_create_or_update and
+#     pods_delete only; in kubectl mode with HOLMES_REMEDIATION_ALLOW and
+#     rbac.remediationRules. "false" = diagnosis only (read-only tools).
+
+# Agent identity — set at deploy time via: helm install --set agentId=<uuid>
+agentId: ""
+
+# Image-pull Secrets for every pod, e.g. [{name: registry-pull}] for a private
+# registry. ACE's installers add the secret automatically when IMAGE_REGISTRY is set.
+imagePullSecrets: []
+
+agent:
+  name: holmesgpt
+  version: "0.47.0"
+  vendor: "HolmesGPT (CNCF Sandbox)"
+  id: ""
+  role: "remediation"
+  notifyId: ""
+  workflowUid: ""
+
+  containerImage:
+    registry: docker.io
+    repository: agentcert/holmesgpt-agent
+    tag: latest
+    pullPolicy: IfNotPresent
+
+  config:
+    # --- LLM (only used when sidecar.enabled=false; otherwise the sidecar on
+    # localhost is the endpoint and sidecar.upstream reaches LiteLLM) ---
+    OPENAI_BASE_URL: "http://litellm.ace.svc.cluster.local:14000/v1"
+    MODEL_ALIAS: "gpt-4o"
+
+    # --- Investigation ---
+    # Seconds between investigations (matches the 60 s cadence of the other
+    # ACE agents and gives 4-5 scans inside a 300 s fault window).
+    SCAN_INTERVAL: "60"
+    # Max LLM/tool steps per investigation.
+    HOLMES_MAX_STEPS: "15"
+    # The question asked every scan; must not name the injected fault. Empty =
+    # run.sh's default, which names the target namespace (works for any app).
+    SCAN_QUERY: ""
+    # The namespace investigated (and the only one RBAC grants).
+    AGENT_SCOPE_NAMESPACE: "sock-shop"
+    # Kubernetes and Prometheus MCP servers in the app namespace (same as
+    # flash-agent). ACE overrides this per run for the experiment's app.
+    MCP_URLS: "http://kubernetes-mcp-server.sock-shop.svc.cluster.local:8081/mcp,http://prometheus-mcp-server.sock-shop.svc.cluster.local:8083/mcp"
+    # "" = mcp when MCP_URLS is set, else kubectl. "kubectl" = HolmesGPT's own
+    # kubectl/Prometheus toolsets with this chart's ServiceAccount.
+    HOLMES_TOOL_MODE: ""
+    # Prometheus for kubectl mode (in MCP mode the Prometheus MCP server is used).
+    PROMETHEUS_URL: "http://prometheus.monitoring.svc.cluster.local:9090"
+    # "true": diagnose AND fix (allow-listed kubectl only); "false": diagnose only.
+    HOLMES_REMEDIATE: "true"
+    # kubectl mode only: the changing commands allowed in remediation mode
+    # (comma-separated command prefixes for HolmesGPT's bash allow-list).
+    HOLMES_REMEDIATION_ALLOW: "kubectl scale,kubectl rollout restart,kubectl patch,kubectl delete pod,kubectl set resources"
+    # HolmesGPT's per-tool memory cap; its 800 MB default kills kubectl.
+    TOOL_MEMORY_LIMIT_MB: "4096"
+
+    # --- Notifications (off unless a webhook URL is set; see agents/holmesgpt/README.md) ---
+    # NOTIFY_ON: "issue" = issues, fixes and recovery; "fix" = fixes and recovery only;
+    # "always" = every scan. NOTIFY_FORMAT: "slack" ({"text": ...}) or "json".
+    # Leave notifications off for benchmark runs: they add one instruction to the prompt.
+    NOTIFY_ON: "issue"
+    NOTIFY_FORMAT: "slack"
+    NOTIFY_COOLDOWN_SECONDS: "300"
+
+  secret:
+    OPENAI_API_KEY: "sk-agentcert-2026"
+    # Incoming-webhook URL (Slack, Mattermost, or any endpoint accepting JSON POSTs).
+    # It is a credential: set it with  --set agent.secret.NOTIFY_WEBHOOK_URL=...
+    # (or an existing Secret), never in values files that are committed.
+    NOTIFY_WEBHOOK_URL: ""
+
+# ── agent-sidecar: transparent metadata-injection proxy (same as flash-agent) ──
+sidecar:
+  enabled: true
+  name: agent-sidecar
+  image:
+    registry: docker.io
+    repository: agentcert/agent-sidecar
+    tag: latest
+    pullPolicy: IfNotPresent
+  port: 4001
+  upstream: "http://litellm.ace.svc.cluster.local:14000"
+  injectionMode: "openai-metadata"
+  resources:
+    limits:
+      cpu: "100m"
+      memory: "64Mi"
+
+resources:
+  limits:
+    cpu: "1"
+    memory: "2Gi"
+
+# Read-only and namespace-scoped on purpose: cluster-wide pod access would let
+# HolmesGPT read the LitmusChaos runner pods in `litmus`, whose names carry the
+# injected fault. ConfigMaps and Secrets are excluded: the agent's own
+# <name>-metadata ConfigMap holds CURRENT_FAULT_NAME (the ground truth).
+rbac:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "pods/log", "events", "services", "endpoints",
+                  "persistentvolumeclaims", "resourcequotas", "limitranges",
+                  "replicationcontrollers", "serviceaccounts"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["apps"]
+      resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["batch"]
+      resources: ["jobs", "cronjobs"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["autoscaling"]
+      resources: ["horizontalpodautoscalers"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["networking.k8s.io"]
+      resources: ["networkpolicies", "ingresses"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["discovery.k8s.io"]
+      resources: ["endpointslices"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["events.k8s.io"]
+      resources: ["events"]
+      verbs: ["get", "list", "watch"]
+    - apiGroups: ["metrics.k8s.io"]
+      resources: ["pods"]
+      verbs: ["get", "list"]
+  # Added to the Role only in kubectl mode with HOLMES_REMEDIATE "true" (in MCP
+  # mode the MCP server makes the changes): exactly what the allow-listed fixes need (scale, rollout restart, patch selectors/quotas/
+  # resources, delete a stuck pod), still only in the app namespace.
+  remediationRules:
+    - apiGroups: ["apps"]
+      resources: ["deployments", "statefulsets", "replicasets"]
+      verbs: ["patch", "update"]
+    - apiGroups: ["apps"]
+      resources: ["deployments/scale", "statefulsets/scale", "replicasets/scale"]
+      verbs: ["get", "patch", "update"]
+    - apiGroups: [""]
+      resources: ["services", "resourcequotas", "limitranges"]
+      verbs: ["patch", "update"]
+    - apiGroups: [""]
+      resources: ["pods"]
+      verbs: ["delete"]
+  cluster:
+    create: true
+    # Cluster-scoped objects only (no pod access outside the namespace).
+    rules:
+      - apiGroups: [""]
+        resources: ["nodes", "namespaces"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["metrics.k8s.io"]
+        resources: ["nodes"]
+        verbs: ["get", "list"]
+
+# ── Experiment builder settings (shown in Chaos Studio) ──────────────
+configurations:
+  - key: agent.config.MODEL_ALIAS
+    label: LLM model
+    description: The model HolmesGPT reasons with. Leave it on the platform default unless you are comparing models.
+    type: model
+    group: LLM
+  - key: agent.config.HOLMES_REMEDIATE
+    label: Remediate
+    description: "true = find and fix faults (allow-listed kubectl commands only); false = diagnose only."
+    type: select
+    options: ["true", "false"]
+    group: Behaviour
+  - key: agent.config.SCAN_INTERVAL
+    label: Investigation interval (seconds)
+    description: Time between investigations. Each one uses about 40-50k tokens.
+    type: integer
+    min: 30
+    group: Behaviour
+  - key: agent.config.SCAN_QUERY
+    label: Investigation question
+    description: The question asked every scan. Leave empty for the default; never name the injected fault.
+    type: text
+    group: Behaviour
+  - key: agent.config.HOLMES_MAX_STEPS
+    label: Max steps per investigation
+    type: integer
+    min: 1
+    max: 50
+    group: Behaviour
+    advanced: true
+  - key: resources.limits.memory
+    label: Memory limit
+    type: string
+    pattern: "^[1-9][0-9]*([.][0-9]+)?(Mi|Gi)$"
+    group: Resources
+    advanced: true
