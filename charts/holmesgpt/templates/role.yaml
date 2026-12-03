@@ -1,0 +1,13 @@
+{{- if .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Values.agent.name }}-role
+rules:
+{{- toYaml .Values.rbac.rules | nindent 2 }}
+{{- $cfg := .Values.agent.config }}
+{{- $mode := toString ($cfg.HOLMES_TOOL_MODE | default (ternary "mcp" "kubectl" (not (empty $cfg.MCP_URLS)))) }}
+{{- if and (eq (toString $cfg.HOLMES_REMEDIATE) "true") (eq $mode "kubectl") }}
+{{- toYaml .Values.rbac.remediationRules | nindent 2 }}
+{{- end }}
+{{- end }}

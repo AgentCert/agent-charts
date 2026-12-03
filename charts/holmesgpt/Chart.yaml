@@ -1,0 +1,6 @@
+apiVersion: v2
+name: holmesgpt
+description: HolmesGPT (CNCF Sandbox) packaged as a read-only ACE SRE agent
+type: application
+version: 0.1.0
+appVersion: "0.47.0"
